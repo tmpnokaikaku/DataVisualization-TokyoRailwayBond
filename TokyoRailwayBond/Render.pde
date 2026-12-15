@@ -266,8 +266,9 @@ void drawPanel() {
   fill(110);
   textFont(fontS);
   textAlign(LEFT, BOTTOM);
-  text((paused ? "一時停止中  " : "") + "ドラッグ: 駅・区間を動かす  g: 地図に戻す", x, height - 28);
-  text("l: ペアの線  space: 一時停止  s: 保存  Esc: 終了", x, height - 10);
+  text((paused ? "一時停止中  " : "") + "ドラッグ: 駅・区間を動かす  g: 地図に戻す", x, height - 46);
+  text("l: ペアの線  m: 地図を全ビューで歪ませる" + (warpAll ? "（オン）" : ""), x, height - 28);
+  text("space: 一時停止  s: 保存  Esc: 終了", x, height - 10);
 }
 
 String colorYear(int i) {
@@ -435,52 +436,66 @@ void panelMouseDragged() {
 }
 
 // ---------------------------------------------------------------
-// 背景の地図（23 区の区境界）
-//   地図は地理座標のまま描くので、配置が地図から離れるほど薄くする（不透明度 = α）。
-//   ノードの動きに合わせて地図を歪ませる方法は検討中（docs/plan.md）
+// 背景の地図（23 区の区境界と 1 km の格子線）
+//   歪ませるとき: 所要時間ビュー（m キーで全ビュー）。地図を MLS でノードの動きに合わせて変形し、
+//                 格子線も描く。所要時間ビューでは「時間地図」になる
+//   歪ませないとき: 地理座標のまま描き、配置が地図から離れるほど薄くする（不透明度 = α）
 // ---------------------------------------------------------------
-float[][] wardLabelPos = null;
+boolean warpAll = false;
+
+boolean mapWarped() {
+  return view == 0 || warpAll;
+}
 
 void drawBasemap() {
-  float op = alpha;
+  boolean warped = mapWarped();
+  float op = warped ? 1.0 : alpha;
   if (op <= 0.01) return;
+  if (warped) warp.update();
 
   // 区の面（陸地）と区境界
   fill(238, 236, 230, 255 * op);
   stroke(255, 255 * op);
   strokeWeight(1.5);
-  for (float[] ring : net.mapRings) {
+  for (int r = 0; r < net.mapRings.size(); r++) {
+    float[] ring = net.mapRings.get(r);
     beginShape();
-    for (int i = 0; i < ring.length; i += 2) vertex(sx(ring[i]), sy(ring[i + 1]));
+    for (int i = 0; i < ring.length / 2; i++) mapVertex(ring, i, warp.ringStart[r], warped);
     endShape(CLOSE);
   }
 
-  // 区の名前（各区でいちばん大きい輪郭の重心）
-  if (wardLabelPos == null) computeWardLabels();
+  // 格子線（歪ませるときだけ）
+  if (warped) {
+    noFill();
+    stroke(205, 200, 190);
+    strokeWeight(0.8);
+    for (int g = 0; g < net.mapGrid.size(); g++) {
+      float[] ln = net.mapGrid.get(g);
+      beginShape();
+      for (int i = 0; i < ln.length / 2; i++) mapVertex(ln, i, warp.gridStart[g], warped);
+      endShape();
+    }
+  }
+
+  // 区の名前
   textFont(fontS);
   textAlign(CENTER, CENTER);
   fill(150, 200 * op);
-  for (int i = 0; i < wardLabelPos.length; i++) {
-    if (wardLabelPos[i] == null) continue;
-    text(net.mapWards.get(i), sx(wardLabelPos[i][0]), sy(wardLabelPos[i][1]));
+  for (int i = 0; i < net.mapLabelPos.length; i++) {
+    float[] p = net.mapLabelPos[i];
+    if (p == null) continue;
+    int k = warp.labelIdx[i];
+    float x = warped ? warp.wx[k] : p[0];
+    float y = warped ? warp.wy[k] : p[1];
+    text(net.mapWards.get(i), sx(x), sy(y));
   }
 }
 
-void computeWardLabels() {
-  // 区ごとに、点の数がいちばん多い輪郭の平均位置に名前を置く
-  wardLabelPos = new float[net.mapRings.size()][];
-  HashMap<String, Integer> best = new HashMap<String, Integer>();
-  for (int i = 0; i < net.mapRings.size(); i++) {
-    String w = net.mapWards.get(i);
-    if (!best.containsKey(w) || net.mapRings.get(i).length > net.mapRings.get(best.get(w)).length) best.put(w, i);
-  }
-  for (int i : best.values()) {
-    float[] r = net.mapRings.get(i);
-    float mx = 0, my = 0;
-    for (int j = 0; j < r.length; j += 2) {
-      mx += r[j];
-      my += r[j + 1];
-    }
-    wardLabelPos[i] = new float[] {mx / (r.length / 2), my / (r.length / 2)};
+// 地図の i 番目の点を頂点にする（歪ませるときは warp の結果を使う）
+void mapVertex(float[] pts, int i, int start, boolean warped) {
+  if (warped) {
+    vertex(sx(warp.wx[start + i]), sy(warp.wy[start + i]));
+  } else {
+    vertex(sx(pts[2 * i]), sy(pts[2 * i + 1]));
   }
 }

@@ -58,6 +58,8 @@ class Network {
   float minPass = Float.MAX_VALUE;
   ArrayList<float[]> mapRings = new ArrayList<float[]>();  // 背景の地図（区の輪郭。x0,y0,x1,y1,...）
   ArrayList<String> mapWards = new ArrayList<String>();
+  ArrayList<float[]> mapGrid = new ArrayList<float[]>();   // 格子線（x0,y0,x1,y1,...）
+  float[][] mapLabelPos;                                   // 区名の位置（輪郭ごと。名前を出さない輪郭は null）
 
   void load() {
     // 路線
@@ -149,6 +151,38 @@ class Network {
     if (key != null) {
       mapRings.add(pts.array());
       mapWards.add(key.split("#")[0]);
+    }
+
+    // 格子線
+    int cur = -1;
+    pts = new FloatList();
+    for (TableRow r : loadTable("basemap_grid.csv", "header").rows()) {
+      int ln = r.getInt("line");
+      if (ln != cur && cur >= 0) {
+        mapGrid.add(pts.array());
+        pts = new FloatList();
+      }
+      cur = ln;
+      pts.append(r.getFloat("x"));
+      pts.append(r.getFloat("y"));
+    }
+    if (cur >= 0) mapGrid.add(pts.array());
+
+    // 区名の位置: 区ごとに点の数がいちばん多い輪郭の平均位置
+    mapLabelPos = new float[mapRings.size()][];
+    HashMap<String, Integer> best = new HashMap<String, Integer>();
+    for (int i = 0; i < mapRings.size(); i++) {
+      String w = mapWards.get(i);
+      if (!best.containsKey(w) || mapRings.get(i).length > mapRings.get(best.get(w)).length) best.put(w, i);
+    }
+    for (int i : best.values()) {
+      float[] r = mapRings.get(i);
+      float mx = 0, my = 0;
+      for (int j = 0; j < r.length; j += 2) {
+        mx += r[j];
+        my += r[j + 1];
+      }
+      mapLabelPos[i] = new float[] {mx / (r.length / 2), my / (r.length / 2)};
     }
   }
 

@@ -8,6 +8,7 @@
 //   右のパネル  ボタンとスライダーでも操作できる
 //   g        地図の位置に戻す
 //   l        OD・重力モデル残差のペアを線で表示する / 消す
+//   m        背景の地図を全ビューで歪ませる / 所要時間ビューだけにする
 //   space    一時停止 / 再開
 //   s        画面を PNG で保存する
 
@@ -30,6 +31,7 @@ final String[] COLOR_NAMES = {"なし", "地価", "夜間人口", "昼夜間人�
 // ---------------------------------------------------------------
 Network net;
 Layout layout;
+Warp warp;
 int view = 0;
 int colorInd = 1;
 float alpha = 1.0;        // 地理アンカーの強さ（1 = 地図、0 = 力学配置のみ）
@@ -82,6 +84,7 @@ void setup() {
   net.load();
   layout = new Layout(net);
   layout.resetToGeo();
+  warp = new Warp(net);
   fitCamera(true);
 
   // 確認用の自動スクリーンショット
@@ -174,6 +177,7 @@ void keyPressed() {
   if (key == 'r') colorInd = 3;
   if (key == 'g') layout.resetToGeo();
   if (key == 'l') showPairs = !showPairs;
+  if (key == 'm') warpAll = !warpAll;
   if (key == ' ') paused = !paused;
   if (key == 's') saveFrame("screenshot-####.png");
 }
