@@ -8,3 +8,4 @@ __pycache__/
 # Processing の保存画像・書き出し
 TokyoRailwayBond/screenshot-*.png
 TokyoRailwayBond/application.*/
+.serena/
