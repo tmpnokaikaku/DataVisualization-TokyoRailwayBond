@@ -13,9 +13,12 @@ Processing 4 で `TokyoRailwayBond/` を開いて実行する。必要なデー�
 | 1-5 / パネルのボタン | 駅間の指標（所要時間・駅間OD人員・重力モデル残差・推定区間輸送量・推定混雑度） |
 | q w e r / パネルのボタン | ノードの色（なし・地価・夜間人口・昼夜間人口比） |
 | スライダー | 地理アンカー α（1 = 地図）、指標の力、上位ペア数 |
-| g / l / m / space / s | 地図に戻す / ペアの線 / 地図を全ビューで歪ませる / 一時停止 / 画面保存 |
+| 路線一覧をクリック | その路線の表示・非表示（他の路線も通る駅は残る） |
+| / または検索欄 | 駅名の検索（漢字・かな・ローマ字）。Enter かクリックで、その駅を中央に寄せて拡大 |
+| ホイール / z | 拡大・縮小 / 元に戻す |
+| g / l / space / s | 地図に戻す / ペアの線 / 一時停止 / 画面保存 |
 | マウスを駅に重ねる | 駅の値を表示 |
-| 駅・区間をドラッグ | その駅（区間なら両端）を動かす。離すと力学に戻る |
+| 駅・区間をドラッグ | その駅（区間なら両端）を動かす。離すと力学に戻る。何もないところのドラッグは表示の移動 |
 
 ## データを作り直す
 
@@ -23,6 +26,7 @@ Processing 4 で `TokyoRailwayBond/` を開いて実行する。必要なデー�
 ~/University/.venv/bin/python scripts/fetch_data.py     # 生データを data/raw/ に取得（約 500 MB）
 ~/University/.venv/bin/python scripts/build_dataset.py  # TokyoRailwayBond/data/ の CSV を作る
 ~/University/.venv/bin/python scripts/build_basemap.py  # 背景の地図（basemap.csv、basemap_grid.csv）を作る
+~/University/.venv/bin/python scripts/build_yomi.py     # 駅名の読み（station_yomi.csv、検索用）を作る
 ```
 
 - 手で入れる値は `data/manual/line_params.csv`（路線の色・平均速度の元になる所要時間・2021 年度の公表混雑率）。

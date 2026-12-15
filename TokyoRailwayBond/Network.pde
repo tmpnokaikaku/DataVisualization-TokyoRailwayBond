@@ -3,12 +3,15 @@
 class RailLine {
   String id, label, operator;
   int col;
+  boolean visible = true;   // 右のパネルの路線一覧のクリックで表示 / 非表示を切り替える
 }
 
 class Node {
   int id;
   String name;
+  String yomi = "", romaji = "";   // 駅名検索用の読み（ひらがな、検索用に整えたローマ字）
   String[] lines;
+  RailLine[] lineRefs;
   int nLines;
   float geoX, geoY;         // 地図上の位置（m）
   float x, y;               // 今の配置（m）
@@ -16,6 +19,13 @@ class Node {
   float land2021, land2025; // 地価（円/m2）
   float pop2020, emp2021, daynight;
   boolean pinned = false;   // マウスで掴んでいる間は力で動かさない
+
+  // 乗り入れる路線のどれかが表示されていれば表示する
+  //   （非表示にした路線だけの駅は消し、他の路線も通る駅は残す）
+  boolean visible() {
+    for (RailLine l : lineRefs) if (l != null && l.visible) return true;
+    return false;
+  }
 
   // 基準年に合わせた乗降客数（ノードの大きさ）
   float passFor(boolean is2021) {
@@ -79,6 +89,8 @@ class Network {
       n.id = r.getInt("id");
       n.name = r.getString("name");
       n.lines = split(r.getString("lines"), ';');
+      n.lineRefs = new RailLine[n.lines.length];
+      for (int i = 0; i < n.lines.length; i++) n.lineRefs[i] = lineById.get(n.lines[i]);
       n.nLines = r.getInt("n_lines");
       n.geoX = r.getFloat("x");
       n.geoY = r.getFloat("y");
@@ -130,6 +142,13 @@ class Network {
     sortPairs(odPairs);
     sortPairs(gravPairs);
     loadBasemap();
+
+    // 駅名の読み（scripts/build_yomi.py が作る）
+    for (TableRow r : loadTable("station_yomi.csv", "header").rows()) {
+      Node a = nodes.get(r.getInt("id"));
+      a.yomi = r.getString("yomi");
+      a.romaji = normRomaji(r.getString("romaji"));
+    }
     println("nodes " + nodes.size() + ", edges " + edges.size() + ", od " + odPairs.size() + ", grav " + gravPairs.size());
   }
 

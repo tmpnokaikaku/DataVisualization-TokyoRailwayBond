@@ -11,14 +11,14 @@
 - 表現の割り当て:
   - 全ビュー共通: ノードの形 = 乗り入れ路線数（(3+k) 角形など）、ノードの大きさ = 乗降客数、エッジの色 = 路線。
   - ビューごと: ノードの色（駅数で 5 等分した 5 段階の灰色）= 駅単体の指標、エッジの太さ、力学（駅間の指標 1 種類）。
-  - ノードの大きさは半径を対数で決める。背景に 23 区の区境界と格子線を描く。所要時間ビューでは MLS で地図をノードに合わせて歪ませ、他のビューは不透明度 α（plan.md 7 章）。
+  - ノードの大きさは半径を対数で決める。背景に 23 区の区境界と格子線を描く。全ビューで MLS により地図をノードに合わせて歪ませる（plan.md 7 章）。
   - 全ビューで同じ強さの共通の土台（弱い路線バネ・斥力・地理アンカー α）に、選んだ駅間の指標の力を足す。
 - 指標（絞り込み済み）: 駅単体 = 地価、夜間人口（2020 年国勢調査 500 m メッシュ）、昼夜間人口比。
   駅間 = 所要時間、駅間 OD 人員、重力モデル残差、推定区間輸送量、推定混雑度。
 - データ調査の結果は `docs/research_forces_and_data.md`（範囲を絞る前の調査）。駅間 OD は第 13 回大都市交通センサス（e-Stat の Excel）。
 - 実装: Processing スケッチ `TokyoRailwayBond/`（データは同フォルダの `data/*.csv`）。
-  データは `scripts/fetch_data.py`（生データを `data/raw/` へ）-> `scripts/build_dataset.py`、背景の地図は `scripts/build_basemap.py` で作る。手入力値は `data/manual/line_params.csv`。
+  データは `scripts/fetch_data.py`（生データを `data/raw/` へ）-> `scripts/build_dataset.py`、背景の地図は `scripts/build_basemap.py`、駅名検索の読みは `scripts/build_yomi.py` で作る。手入力値は `data/manual/line_params.csv`。
   起動は全画面（Esc で終了。`TokyoRailwayBond.pde` の `FULLSCREEN` を false でウィンドウ）。
   確認は `TRB_AUTOSHOT=<保存先> processing cli --sketch=$PWD/TokyoRailwayBond --output=<一時フォルダ> --force --run` で自動スクリーンショット。
 - `data/manual/line_params.csv` の路線ごとの所要時間（平均速度の元）は暫定の概算値。時刻表での確認が残っている。
-- リモートは GitHub `tmpnokaikaku/DataVisualization-TokyoRailwayBond`（メンバーはプルリクエストで変更を入れている）。`data/raw/` は git 対象外。
+- リモートは GitHub `tmpnokaikaku/DataVisualization-TokyoRailwayBond`。`main` に直接入れず、機能ブランチを切ってプッシュし、プルリクエストで取り込む（メンバーも同じ運用）。`data/raw/` は git 対象外。
