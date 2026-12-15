@@ -108,6 +108,7 @@ class Layout {
     float maxStep = MAX_STEP * L0;
     for (int i = 0; i < n; i++) {
       Node a = net.nodes.get(i);
+      if (a.pinned) continue;  // マウスで掴んでいる駅は動かさない
       float m = sqrt(fx[i] * fx[i] + fy[i] * fy[i]);
       float s = m > maxStep ? maxStep / m : 1;
       a.x += fx[i] * s;
@@ -117,6 +118,7 @@ class Layout {
     // α = 1 のときは地図の位置そのものにする
     if (alpha >= 0.99) {
       for (Node a : net.nodes) {
+        if (a.pinned) continue;
         a.x = lerp(a.x, a.geoX, 0.3);
         a.y = lerp(a.y, a.geoY, 0.3);
       }

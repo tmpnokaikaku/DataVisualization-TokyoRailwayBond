@@ -6,6 +6,7 @@
 ## 動かす
 
 Processing 4 で `TokyoRailwayBond/` を開いて実行する。必要なデータは `TokyoRailwayBond/data/` に入っている。
+全画面で起動する（Esc で終了）。ウィンドウで開くときは `TokyoRailwayBond.pde` の `FULLSCREEN` を `false` にする。
 
 | 操作 | 内容 |
 |---|---|
@@ -14,12 +15,14 @@ Processing 4 で `TokyoRailwayBond/` を開いて実行する。必要なデー�
 | スライダー | 地理アンカー α（1 = 地図）、指標の力、上位ペア数 |
 | g / l / space / s | 地図に戻す / ペアの線 / 一時停止 / 画面保存 |
 | マウスを駅に重ねる | 駅の値を表示 |
+| 駅・区間をドラッグ | その駅（区間なら両端）を動かす。離すと力学に戻る |
 
 ## データを作り直す
 
 ```sh
 ~/University/.venv/bin/python scripts/fetch_data.py     # 生データを data/raw/ に取得（約 500 MB）
 ~/University/.venv/bin/python scripts/build_dataset.py  # TokyoRailwayBond/data/ の CSV を作る
+~/University/.venv/bin/python scripts/build_basemap.py  # 背景の地図（basemap.csv）を作る
 ```
 
 - 手で入れる値は `data/manual/line_params.csv`（路線の色・平均速度の元になる所要時間・2021 年度の公表混雑率）。

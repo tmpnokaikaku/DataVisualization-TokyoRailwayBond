@@ -54,8 +54,15 @@ int autoFrame = 0;
 final int AUTO_FRAMES = 600;
 
 
+// 全画面で起動するか（false にするとウィンドウ。確認用の自動撮影と環境変数 TRB_WINDOWED でもウィンドウ）
+final boolean FULLSCREEN = true;
+
 void settings() {
-  size(1600, 920);
+  if (!FULLSCREEN || System.getenv("TRB_AUTOSHOT") != null || System.getenv("TRB_WINDOWED") != null) {
+    size(1600, 920);
+  } else {
+    fullScreen();
+  }
   smooth(4);
 }
 
@@ -90,9 +97,12 @@ void draw() {
   if (!paused) {
     for (int i = 0; i < 3; i++) layout.step();
   }
-  fitCamera(false);
+  // ドラッグ中は表示の縮尺を固定する（掴んだ駅がずれないように）
+  updateDrag();
+  if (dragNodes.isEmpty()) fitCamera(false);
 
   // 描画
+  drawBasemap();
   drawPairs();
   drawEdges();
   drawNodes();
@@ -170,12 +180,89 @@ void keyPressed() {
 
 void mousePressed() {
   if (autoDir != null) return;  // 自動撮影中は操作を受け付けない
-  panelMousePressed();
+  if (mouseX < width - PANEL_W) {
+    startDrag();
+  } else {
+    panelMousePressed();
+  }
 }
 
 void mouseDragged() {
   if (autoDir != null) return;
   panelMouseDragged();
+}
+
+void mouseReleased() {
+  dragSlider = -1;
+  for (Node a : dragNodes) a.pinned = false;
+  dragNodes.clear();
+}
+
+
+// ---------------------------------------------------------------
+// ドラッグ: 駅（ノード）か区間（エッジ）を掴んで動かす
+//   駅を掴むとその駅だけ、区間を掴むと両端の駅を一緒に動かす。
+//   掴んでいる間は力で動かさず、離すと力学に戻る
+// ---------------------------------------------------------------
+ArrayList<Node> dragNodes = new ArrayList<Node>();
+float dragLastX, dragLastY;   // 前のフレームのマウス位置（ワールド座標）
+
+float wx(float px) {
+  return camCx + (px - (width - PANEL_W) / 2.0) / camScale;
+}
+
+float wy(float py) {
+  return camCy - (py - height / 2.0) / camScale;
+}
+
+void startDrag() {
+  dragNodes.clear();
+  Node a = hovered();
+  if (a != null) {
+    dragNodes.add(a);
+  } else {
+    Edge e = hoveredEdge();
+    if (e != null) {
+      dragNodes.add(net.nodes.get(e.u));
+      dragNodes.add(net.nodes.get(e.v));
+    }
+  }
+  for (Node n : dragNodes) n.pinned = true;
+  dragLastX = wx(mouseX);
+  dragLastY = wy(mouseY);
+}
+
+void updateDrag() {
+  if (dragNodes.isEmpty()) return;
+  float x = wx(mouseX), y = wy(mouseY);
+  for (Node n : dragNodes) {
+    n.x += x - dragLastX;
+    n.y += y - dragLastY;
+  }
+  dragLastX = x;
+  dragLastY = y;
+}
+
+// マウスから 6 px 以内にある区間
+Edge hoveredEdge() {
+  Edge best = null;
+  float bd = 6;
+  for (Edge e : net.edges) {
+    Node a = net.nodes.get(e.u), b = net.nodes.get(e.v);
+    float d = distToSegment(mouseX, mouseY, sx(a.x), sy(a.y), sx(b.x), sy(b.y));
+    if (d < bd) {
+      bd = d;
+      best = e;
+    }
+  }
+  return best;
+}
+
+float distToSegment(float px, float py, float x1, float y1, float x2, float y2) {
+  float dx = x2 - x1, dy = y2 - y1;
+  float l2 = dx * dx + dy * dy;
+  float t = l2 > 0 ? constrain(((px - x1) * dx + (py - y1) * dy) / l2, 0, 1) : 0;
+  return dist(px, py, x1 + t * dx, y1 + t * dy);
 }
 
 

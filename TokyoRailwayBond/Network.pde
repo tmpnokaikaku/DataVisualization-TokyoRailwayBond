@@ -15,6 +15,7 @@ class Node {
   float pass2021, pass2024; // 乗降客数（人/日）
   float land2021, land2025; // 地価（円/m2）
   float pop2020, emp2021, daynight;
+  boolean pinned = false;   // マウスで掴んでいる間は力で動かさない
 
   // 基準年に合わせた乗降客数（ノードの大きさ）
   float passFor(boolean is2021) {
@@ -54,6 +55,9 @@ class Network {
   ArrayList<Pair> odPairs = new ArrayList<Pair>();   // OD の大きい順
   ArrayList<Pair> gravPairs = new ArrayList<Pair>(); // 重力モデル残差の大きい順
   float maxVol, maxCong, maxPass;
+  float minPass = Float.MAX_VALUE;
+  ArrayList<float[]> mapRings = new ArrayList<float[]>();  // 背景の地図（区の輪郭。x0,y0,x1,y1,...）
+  ArrayList<String> mapWards = new ArrayList<String>();
 
   void load() {
     // 路線
@@ -84,8 +88,11 @@ class Network {
       n.emp2021 = num(r.getString("emp2021"));
       n.daynight = num(r.getString("daynight"));
       nodes.add(n);
-      if (!Float.isNaN(n.pass2021)) maxPass = max(maxPass, n.pass2021);
-      if (!Float.isNaN(n.pass2024)) maxPass = max(maxPass, n.pass2024);
+      for (float p : new float[] {n.pass2021, n.pass2024}) {
+        if (Float.isNaN(p) || p <= 0) continue;
+        maxPass = max(maxPass, p);
+        minPass = min(minPass, p);
+      }
     }
 
     // エッジ
@@ -120,7 +127,29 @@ class Network {
     }
     sortPairs(odPairs);
     sortPairs(gravPairs);
+    loadBasemap();
     println("nodes " + nodes.size() + ", edges " + edges.size() + ", od " + odPairs.size() + ", grav " + gravPairs.size());
+  }
+
+  // 背景の地図（scripts/build_basemap.py が作る）。区ごと・輪郭ごとに点をまとめる
+  void loadBasemap() {
+    String key = null;
+    FloatList pts = new FloatList();
+    for (TableRow r : loadTable("basemap.csv", "header").rows()) {
+      String k = r.getString("ward") + "#" + r.getString("ring");
+      if (!k.equals(key) && key != null) {
+        mapRings.add(pts.array());
+        mapWards.add(key.split("#")[0]);
+        pts = new FloatList();
+      }
+      key = k;
+      pts.append(r.getFloat("x"));
+      pts.append(r.getFloat("y"));
+    }
+    if (key != null) {
+      mapRings.add(pts.array());
+      mapWards.add(key.split("#")[0]);
+    }
   }
 
   // 空欄を NaN として読む

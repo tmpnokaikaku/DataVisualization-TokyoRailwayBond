@@ -4,45 +4,61 @@
 //   全ビュー共通  ノードの形 = 乗り入れ路線数 k の (3+k) 角形、大きさ = 乗降客数、エッジの色 = 路線
 //   ビューごと    ノードの色 = 駅単体の指標（白 -> 黒）、エッジの太さ = 区間の指標
 
-final float R_MIN = 3, R_MAX = 16;   // ノードの半径（px）
+final float R_MIN = 3, R_MAX = 15;   // ノードの半径（px）
+
+// ノードの色の段階（白 -> 黒）。各段階に同じ数の駅が入るように区切る（5 分位）
+final int[] GRAY_LEVELS = {252, 205, 150, 95, 30};
 
 // ---------------------------------------------------------------
-// ノードの大きさと色
+// ノードの大きさ
+//   乗降客数は 0.9 万～153 万人/日と 170 倍の幅があり、中央値は 5 万人ほど。
+//   面積比例（最大値基準）だと大半の駅が同じ大きさに見えるので、対数で半径を決める
 // ---------------------------------------------------------------
+float radiusForPass(float p) {
+  if (Float.isNaN(p) || p <= 0) return R_MIN;
+  float t = (log(p) - log(net.minPass)) / (log(net.maxPass) - log(net.minPass));
+  return R_MIN + (R_MAX - R_MIN) * constrain(t, 0, 1);
+}
+
 float nodeRadius(Node a) {
-  float p = a.passFor(VIEW_IS_2021[view]);
-  if (Float.isNaN(p)) return R_MIN;
-  return R_MIN + (R_MAX - R_MIN) * sqrt(p / net.maxPass);
+  return radiusForPass(a.passFor(VIEW_IS_2021[view]));
 }
 
-// 色の指標は、地価・昼夜間人口比は対数、夜間人口はそのままで 0..1 にする
-boolean colorUsesLog() {
-  return colorInd == 1 || colorInd == 3;
-}
-
+// ---------------------------------------------------------------
+// ノードの色
+// ---------------------------------------------------------------
 float colorRaw(Node a) {
   float v = a.colorValue(colorInd, VIEW_IS_2021[view]);
   if (Float.isNaN(v) || v <= 0) return Float.NaN;
-  return colorUsesLog() ? log(v) : v;
+  return v;
 }
 
+// 5 段階の区切り値（4 個）。値の小さい順に並べて、駅の数で 5 等分する
 float[] colorRange() {
-  float lo = Float.MAX_VALUE, hi = -Float.MAX_VALUE;
+  FloatList vs = new FloatList();
   for (Node a : net.nodes) {
     float v = colorRaw(a);
-    if (Float.isNaN(v)) continue;
-    lo = min(lo, v);
-    hi = max(hi, v);
+    if (!Float.isNaN(v)) vs.append(v);
   }
-  return new float[] {lo, hi};
+  vs.sort();
+  float[] breaks = new float[GRAY_LEVELS.length - 1];
+  for (int i = 0; i < breaks.length; i++) {
+    breaks[i] = vs.size() > 0 ? vs.get((int)((i + 1) * vs.size() / (float)GRAY_LEVELS.length)) : 0;
+  }
+  return breaks;
 }
 
-int nodeFill(Node a, float[] range) {
+int colorClass(float v, float[] breaks) {
+  int c = 0;
+  while (c < breaks.length && v >= breaks[c]) c++;
+  return c;
+}
+
+int nodeFill(Node a, float[] breaks) {
   if (colorInd == 0) return color(255);
   float v = colorRaw(a);
   if (Float.isNaN(v)) return color(255, 0);
-  float t = (v - range[0]) / max(1e-9, range[1] - range[0]);
-  return color(lerp(255, 15, t));
+  return color(GRAY_LEVELS[colorClass(v, breaks)]);
 }
 
 // (3+k) 角形を描く
@@ -242,6 +258,7 @@ void drawPanel() {
   // 凡例
   y = sectionTitle("凡例", x, y);
   y = legendShapes(x, y);
+  y = legendSize(x, y);
   y = legendGray(x, y);
   y = legendLines(x, y);
 
@@ -249,7 +266,8 @@ void drawPanel() {
   fill(110);
   textFont(fontS);
   textAlign(LEFT, BOTTOM);
-  text((paused ? "一時停止中  " : "") + "g: 地図に戻す  l: ペアの線  s: 保存", x, height - 10);
+  text((paused ? "一時停止中  " : "") + "ドラッグ: 駅・区間を動かす  g: 地図に戻す", x, height - 28);
+  text("l: ペアの線  space: 一時停止  s: 保存  Esc: 終了", x, height - 10);
 }
 
 String colorYear(int i) {
@@ -325,28 +343,51 @@ float legendGray(float x, float y) {
     text("色 = なし（白）", x, y + 8);
     return y + 24;
   }
-  float[] range = colorRange();
-  float lo = colorUsesLog() ? exp(range[0]) : range[0];
-  float hi = colorUsesLog() ? exp(range[1]) : range[1];
-  text("色 = " + COLOR_NAMES[colorInd] + (colorUsesLog() ? "（対数）" : ""), x, y + 8);
-  float bx = x + 140, bw = 150;
-  for (int i = 0; i < bw; i++) {
-    stroke(lerp(255, 15, i / (float)(bw - 1)));
-    line(bx + i, y + 2, bx + i, y + 14);
+  // 5 段階の見本と区切り値（各段階に同じ数の駅）
+  float[] breaks = colorRange();
+  text("色 = " + COLOR_NAMES[colorInd] + "（駅数で 5 等分）", x, y + 8);
+  y += 20;
+  float bw = (PANEL_W - 40) / GRAY_LEVELS.length;
+  for (int i = 0; i < GRAY_LEVELS.length; i++) {
+    fill(GRAY_LEVELS[i]);
+    stroke(40);
+    strokeWeight(1);
+    rect(x + i * bw, y, bw, 14);
   }
-  noFill();
-  stroke(150);
-  rect(bx, y + 2, bw, 12);
   fill(80);
-  textAlign(LEFT, TOP);
-  text(shortNum(lo), bx, y + 16);
-  textAlign(RIGHT, TOP);
-  text(shortNum(hi), bx + bw, y + 16);
-  return y + 36;
+  textAlign(CENTER, TOP);
+  for (int i = 0; i < breaks.length; i++) {
+    text(shortNum(breaks[i]), x + (i + 1) * bw, y + 16);
+  }
+  return y + 34;
+}
+
+// ノードの大きさの見本
+float legendSize(float x, float y) {
+  fill(40);
+  textFont(fontS);
+  textAlign(LEFT, CENTER);
+  text("大きさ = 乗降客数（人/日、対数）", x, y + 8);
+  y += 18;
+  float[] samples = {10000, 30000, 100000, 300000, 1000000};
+  float cx = x + R_MAX;
+  for (float p : samples) {
+    float r = radiusForPass(p);
+    fill(255);
+    stroke(40);
+    strokeWeight(1.2);
+    ellipse(cx, y + R_MAX, 2 * r, 2 * r);
+    fill(80);
+    textAlign(CENTER, TOP);
+    text(shortNum(p), cx, y + 2 * R_MAX + 2);
+    cx += 2 * R_MAX + 22;
+  }
+  return y + 2 * R_MAX + 20;
 }
 
 String shortNum(float v) {
-  if (v >= 10000) return nfc(round(v / 1000)) + "千";
+  if (v >= 100000) return nfc(round(v / 10000)) + "万";
+  if (v >= 10000) return nf(v / 10000, 0, 1) + "万";
   if (v >= 10) return nfc(round(v));
   return nf(v, 0, 2);
 }
@@ -393,6 +434,53 @@ void panelMouseDragged() {
   if (dragSlider == 2) topK = round(50 + 950 * t);
 }
 
-void mouseReleased() {
-  dragSlider = -1;
+// ---------------------------------------------------------------
+// 背景の地図（23 区の区境界）
+//   地図は地理座標のまま描くので、配置が地図から離れるほど薄くする（不透明度 = α）。
+//   ノードの動きに合わせて地図を歪ませる方法は検討中（docs/plan.md）
+// ---------------------------------------------------------------
+float[][] wardLabelPos = null;
+
+void drawBasemap() {
+  float op = alpha;
+  if (op <= 0.01) return;
+
+  // 区の面（陸地）と区境界
+  fill(238, 236, 230, 255 * op);
+  stroke(255, 255 * op);
+  strokeWeight(1.5);
+  for (float[] ring : net.mapRings) {
+    beginShape();
+    for (int i = 0; i < ring.length; i += 2) vertex(sx(ring[i]), sy(ring[i + 1]));
+    endShape(CLOSE);
+  }
+
+  // 区の名前（各区でいちばん大きい輪郭の重心）
+  if (wardLabelPos == null) computeWardLabels();
+  textFont(fontS);
+  textAlign(CENTER, CENTER);
+  fill(150, 200 * op);
+  for (int i = 0; i < wardLabelPos.length; i++) {
+    if (wardLabelPos[i] == null) continue;
+    text(net.mapWards.get(i), sx(wardLabelPos[i][0]), sy(wardLabelPos[i][1]));
+  }
+}
+
+void computeWardLabels() {
+  // 区ごとに、点の数がいちばん多い輪郭の平均位置に名前を置く
+  wardLabelPos = new float[net.mapRings.size()][];
+  HashMap<String, Integer> best = new HashMap<String, Integer>();
+  for (int i = 0; i < net.mapRings.size(); i++) {
+    String w = net.mapWards.get(i);
+    if (!best.containsKey(w) || net.mapRings.get(i).length > net.mapRings.get(best.get(w)).length) best.put(w, i);
+  }
+  for (int i : best.values()) {
+    float[] r = net.mapRings.get(i);
+    float mx = 0, my = 0;
+    for (int j = 0; j < r.length; j += 2) {
+      mx += r[j];
+      my += r[j + 1];
+    }
+    wardLabelPos[i] = new float[] {mx / (r.length / 2), my / (r.length / 2)};
+  }
 }
