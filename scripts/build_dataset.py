@@ -29,6 +29,8 @@ import openpyxl
 from shapely.geometry import Point, box, shape
 from shapely.ops import unary_union
 
+from pair_metrics import deviance_residual, fit_gravity_dc, shortest_times
+
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
 MANUAL = ROOT / "data" / "manual"
@@ -43,7 +45,20 @@ MERGE_MANUAL_M = 700         # 手で直す駅（池袋など）に許す距離
 MANUAL_MERGE_NAMES = {"池袋", "新宿", "東京", "大手町", "両国", "飯田橋"}
 CATCHMENT_M = 800            # 駅の周りの範囲（半径）
 TRANSFER_MIN = 5.0           # 乗換時間（分）
-GRAVITY_MIN_OD = 1           # 回帰に使う OD の下限（人/日）
+# JR は公式線名で路線を分けているので、直通運転している線どうしの乗り継ぎは乗換 0 分にする
+# （駅名, 路線 a, 路線 b）。山手線の一周（品川・東京・田端）、京浜東北線（東京）、横須賀・総武快速線（東京）、
+# 埼京線（池袋）、中央・総武緩行線（御茶ノ水）、常磐線の上野発着（日暮里）
+THROUGH = [("品川", "JR_TOKAIDO", "JR_YAMANOTE"), ("東京", "JR_TOKAIDO", "JR_TOHOKU"),
+           ("東京", "JR_TOKAIDO", "JR_SOBU"), ("田端", "JR_TOHOKU", "JR_YAMANOTE"),
+           ("池袋", "JR_AKABANE", "JR_YAMANOTE"), ("御茶ノ水", "JR_CHUO", "JR_SOBU"),
+           ("日暮里", "JR_JOBAN", "JR_TOHOKU")]
+# 国土数値情報に無い区間（ノードの単位で足す）。中央線は東京が起点だが、データでは神田から西しかない
+MANUAL_NODE_EDGES = [("東京", "神田", "JR_CHUO")]
+# 重力モデル（二重制約）: 残差を出す OD の下限（人/日）と、パラメータの探索範囲
+GRAVITY_MIN_OD = 20
+GRAVITY_BETAS = np.round(np.arange(0.2, 1.61, 0.1), 2)
+GRAVITY_C_SAME = np.round(np.arange(0.25, 2.51, 0.25), 2)
+GRAVITY_C_CROSS = np.round(np.arange(0.25, 3.01, 0.25), 2)
 
 # 平面座標への変換（23 区の中心付近を原点とする正距円筒図法。単位 m）
 LON0, LAT0 = 139.75, 35.69
@@ -328,6 +343,19 @@ for (a, b), d in adjacent.items():
     key = (u, v, line_id)
     edge_map[key] = min(d, edge_map.get(key, 1e18))
 
+node_by_name = {n["name"]: n["id"] for n in nodes}
+for x, y, line_id in MANUAL_NODE_EDGES:
+    u, v = sorted((node_by_name[x], node_by_name[y]))
+    if any(k[0] == u and k[1] == v and k[2] == line_id for k in edge_map):
+        log(f"  手で足す予定の区間 {x}-{y}（{line_id}）は既にある")
+        continue
+    # 線路沿いの距離は求めず、直線距離の 1.1 倍で近似する
+    edge_map[(u, v, line_id)] = math.dist(nodes[u]["xy"], nodes[v]["xy"]) * 1.1
+    for n in (u, v):
+        if line_id not in nodes[n]["lines"]:
+            nodes[n]["lines"] = sorted(nodes[n]["lines"] + [line_id])
+    log(f"  手で足した区間（ノード）: {x}-{y}（{line_id}）{edge_map[(u, v, line_id)]:.0f} m")
+
 edges = []
 for (u, v, line_id), d in sorted(edge_map.items()):
     t = d / 1000.0 / lines[line_id]["speed_kmh"] * 60.0
@@ -490,68 +518,24 @@ for n in nodes:
 log(f"昼夜間人口比（従業者/夜間人口）: 最小 {min(n['daynight'] for n in nodes):.2f} 最大 {max(n['daynight'] for n in nodes):.2f}")
 
 # ---------------------------------------------------------------
-# 10. 所要時間: 全ノードペアの最短時間（乗換 5 分）
-#     状態 = (ノード, 路線)。同じノードで路線を変えると 5 分かかる
+# 10. 所要時間: 全ノードペアの最短時間と乗換回数（pair_metrics.shortest_times）
+#     状態 = (ノード, 路線)。同じノードで路線を変えると 5 分。JR の直通の組（THROUGH）は 0 分で乗換に数えない
 # ---------------------------------------------------------------
-state_id = {}
-for e in edges:
-    for n in (e["u"], e["v"]):
-        state_id.setdefault((n, e["line"]), len(state_id))
-states = list(state_id)
-sg = defaultdict(list)  # 状態 -> [(状態, 時間, エッジ id or -1)]
-for e in edges:
-    a, b = state_id[(e["u"], e["line"])], state_id[(e["v"], e["line"])]
-    sg[a].append((b, e["time_min"], e["id"]))
-    sg[b].append((a, e["time_min"], e["id"]))
-node_states = defaultdict(list)
-for (n, l), s in state_id.items():
-    node_states[n].append(s)
-for n, ss in node_states.items():
-    for a in ss:
-        for b in ss:
-            if a != b:
-                sg[a].append((b, TRANSFER_MIN, -1))
-
+through = set()
+for name, la, lb in THROUGH:
+    n = node_by_name[name]
+    if la not in nodes[n]["lines"] or lb not in nodes[n]["lines"]:
+        raise SystemExit(f"THROUGH の路線がノードに無い: {name} {la} {lb}")
+    through.add((n, frozenset((la, lb))))
+line_operator = {lid: L["operator"] for lid, L in lines.items()}
 N = len(nodes)
-T = np.full((N, N), np.inf)
-pred_all = {}
-for src in range(N):
-    dist = {s: 0.0 for s in node_states[src]}
-    pred = {}
-    pq = [(0.0, s) for s in node_states[src]]
-    while pq:
-        d, s = heapq.heappop(pq)
-        if d > dist.get(s, 1e18):
-            continue
-        for s2, w, eid in sg[s]:
-            # 出発ノードの中での乗換はしない（どの路線からでも出発できるため）
-            if eid == -1 and states[s][0] == src:
-                continue
-            nd = d + w
-            if nd < dist.get(s2, 1e18):
-                dist[s2] = nd
-                pred[s2] = (s, eid)
-                heapq.heappush(pq, (nd, s2))
-    for n2, ss in node_states.items():
-        best = min(ss, key=lambda s: dist.get(s, 1e18))
-        T[src, n2] = dist.get(best, np.inf)
-    T[src, src] = 0.0
-    pred_all[src] = (dist, pred)
+T, XT, QT, path_edges = shortest_times(N, edges, line_operator, through, TRANSFER_MIN)
 log(f"所要時間: 最大 {np.nanmax(T[np.isfinite(T)]):.1f} 分、到達できないペア {int((~np.isfinite(T)).sum())}")
-
-
-def path_edges(src, dst):
-    # src -> dst の最短経路が通るエッジ id
-    dist, pred = pred_all[src]
-    s = min(node_states[dst], key=lambda s: dist.get(s, 1e18))
-    if s not in dist:
-        return None
-    out = []
-    while s in pred:
-        s, eid = pred[s]
-        if eid >= 0:
-            out.append(eid)
-    return out
+iu = np.triu_indices(N, 1)
+log(f"乗換回数（全ペア）: 同じ事業者内 平均 {XT[iu].mean():.2f}、事業者またぎ 平均 {QT[iu].mean():.2f}")
+for x, y in [("秋葉原", "渋谷"), ("品川", "上野"), ("東京", "新宿"), ("上野", "新宿")]:
+    u, v = node_by_name[x], node_by_name[y]
+    log(f"  {x}-{y}: {T[u, v]:.1f} 分、乗換 {int(XT[u, v])} + 事業者またぎ {int(QT[u, v])}")
 
 
 # ---------------------------------------------------------------
@@ -615,25 +599,32 @@ for line_id, L in lines.items():
             f"{top['vol']:.0f} 人/日 -> 公表 {L['cong2021']}%（{L['cong_section']}）")
 
 # ---------------------------------------------------------------
-# 13. 重力モデル: log(OD) = a + b log(Pi Pj) - beta log(t)
+# 13. 重力モデル（二重制約、pair_metrics.fit_gravity_dc）
+#     O_hat_ij = a_i a_j T_ij^(-beta) exp(-c_same X_ij - c_cross Q_ij)
+#     a は各駅の範囲内の OD の合計（行和）を保つように決める。乗降客数は使わない
+#     （OD は定期外・範囲内だけなので、定期を含む乗降客数とは母集団が違うため）。
+#     残差は符号付きデビアンス残差（OD が GRAVITY_MIN_OD 人/日以上の組だけ）
 # ---------------------------------------------------------------
-P = np.array([n["pass2021"] for n in nodes], dtype=float)
 sym = {}
 for (a, b), v in od.items():
     u, w = sorted((a, b))
     sym[(u, w)] = sym.get((u, w), 0.0) + v / 2.0
-X, Y, keys = [], [], []
+O = np.zeros((N, N))
 for (u, w), v in sym.items():
-    if v >= GRAVITY_MIN_OD and P[u] > 0 and P[w] > 0 and np.isfinite(T[u, w]) and T[u, w] > 0:
-        X.append([1.0, math.log(P[u] * P[w]), math.log(T[u, w])])
-        Y.append(math.log(v))
-        keys.append((u, w))
-X, Y = np.array(X), np.array(Y)
-coef, *_ = np.linalg.lstsq(X, Y, rcond=None)
-resid = Y - X @ coef
-r2 = 1 - (resid ** 2).sum() / ((Y - Y.mean()) ** 2).sum()
-log(f"重力モデル: a={coef[0]:.3f} b={coef[1]:.3f} beta={-coef[2]:.3f} R2={r2:.3f} 件数={len(Y)}")
-resid_map = dict(zip(keys, resid))
+    O[u, w] = O[w, u] = v
+grav = fit_gravity_dc(O, T, XT, QT, GRAVITY_BETAS, GRAVITY_C_SAME, GRAVITY_C_CROSS)
+G_hat = grav["O_hat"]
+G_res = deviance_residual(O, G_hat, GRAVITY_MIN_OD)
+log(f"重力モデル（二重制約）: beta={grav['beta']:.2f} c_same={grav['c_same']:.2f} c_cross={grav['c_cross']:.2f} "
+    f"対数尤度={grav['loglik']:.0f} R2={grav['r2']:.3f} 残差を出した組={int(np.isfinite(G_res[iu]).sum())}")
+if grav["on_edge"]:
+    log(f"  注意: 探索範囲の端の値: {grav['on_edge']}（GRAVITY_* の範囲を広げる）")
+order = np.argsort(-np.nan_to_num(G_res[iu], nan=-np.inf))
+log("  残差の上位: " + ", ".join(f"{nodes[iu[0][i]]['name']}-{nodes[iu[1][i]]['name']}"
+                                 f"({O[iu][i]:.0f}/{G_hat[iu][i]:.0f})" for i in order[:15]))
+order = np.argsort(np.nan_to_num(G_res[iu], nan=np.inf))
+log("  残差の下位: " + ", ".join(f"{nodes[iu[0][i]]['name']}-{nodes[iu[1][i]]['name']}"
+                                 f"({O[iu][i]:.0f}/{G_hat[iu][i]:.0f})" for i in order[:10]))
 
 # ---------------------------------------------------------------
 # 14. 書き出し
@@ -674,11 +665,11 @@ with open(OUT / "edges.csv", "w", newline="", encoding="utf-8") as f:
 
 with open(OUT / "pairs.csv", "w", newline="", encoding="utf-8") as f:
     w = csv.writer(f)
-    w.writerow(["u", "v", "time_min", "od2021", "grav_resid"])
+    w.writerow(["u", "v", "time_min", "n_transfer", "n_transfer_cross", "od2021", "grav_pred", "grav_resid"])
     for u in range(N):
         for v in range(u + 1, N):
-            w.writerow([u, v, fmt(float(T[u, v]), 2), fmt(sym.get((u, v), 0.0), 1),
-                        fmt(float(resid_map[(u, v)]), 3) if (u, v) in resid_map else ""])
+            w.writerow([u, v, fmt(float(T[u, v]), 2), int(XT[u, v]), int(QT[u, v]), fmt(sym.get((u, v), 0.0), 1),
+                        fmt(float(G_hat[u, v]), 1), fmt(float(G_res[u, v]), 3)])
 
 (OUT / "build_report.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
 print("done ->", OUT)
