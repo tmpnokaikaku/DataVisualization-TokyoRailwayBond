@@ -1,0 +1,10 @@
+# 生データ（scripts/fetch_data.py で取得できる。約 500 MB）
+data/raw/
+
+# Python
+__pycache__/
+*.pyc
+
+# Processing の保存画像・書き出し
+TokyoRailwayBond/screenshot-*.png
+TokyoRailwayBond/application.*/

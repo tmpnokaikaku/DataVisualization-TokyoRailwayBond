@@ -1,0 +1,154 @@
+// データの読み込み（data/ の CSV は scripts/build_dataset.py が作る）
+
+class RailLine {
+  String id, label, operator;
+  int col;
+}
+
+class Node {
+  int id;
+  String name;
+  String[] lines;
+  int nLines;
+  float geoX, geoY;         // 地図上の位置（m）
+  float x, y;               // 今の配置（m）
+  float pass2021, pass2024; // 乗降客数（人/日）
+  float land2021, land2025; // 地価（円/m2）
+  float pop2020, emp2021, daynight;
+
+  // 基準年に合わせた乗降客数（ノードの大きさ）
+  float passFor(boolean is2021) {
+    return is2021 ? pass2021 : pass2024;
+  }
+
+  // 基準年に合わせた駅単体の指標（ノードの色）
+  float colorValue(int ind, boolean is2021) {
+    if (ind == 1) return is2021 ? land2021 : land2025;
+    if (ind == 2) return pop2020;
+    if (ind == 3) return daynight;
+    return Float.NaN;
+  }
+}
+
+class Edge {
+  int u, v;
+  RailLine line;
+  float dist, time, vol, cong;
+  float offset;             // 平行するエッジをずらして描く量（px）
+}
+
+class Pair {
+  int u, v;
+  float value;
+  Pair(int u, int v, float value) {
+    this.u = u; this.v = v; this.value = value;
+  }
+}
+
+class Network {
+  ArrayList<RailLine> lines = new ArrayList<RailLine>();
+  HashMap<String, RailLine> lineById = new HashMap<String, RailLine>();
+  ArrayList<Node> nodes = new ArrayList<Node>();
+  ArrayList<Edge> edges = new ArrayList<Edge>();
+  float[][] time;                               // 全ノードペアの最短所要時間（分）
+  ArrayList<Pair> odPairs = new ArrayList<Pair>();   // OD の大きい順
+  ArrayList<Pair> gravPairs = new ArrayList<Pair>(); // 重力モデル残差の大きい順
+  float maxVol, maxCong, maxPass;
+
+  void load() {
+    // 路線
+    for (TableRow r : loadTable("lines.csv", "header").rows()) {
+      RailLine l = new RailLine();
+      l.id = r.getString("line_id");
+      l.label = r.getString("label");
+      l.operator = r.getString("operator");
+      l.col = unhex("FF" + r.getString("color").substring(1));
+      lines.add(l);
+      lineById.put(l.id, l);
+    }
+
+    // ノード
+    for (TableRow r : loadTable("nodes.csv", "header").rows()) {
+      Node n = new Node();
+      n.id = r.getInt("id");
+      n.name = r.getString("name");
+      n.lines = split(r.getString("lines"), ';');
+      n.nLines = r.getInt("n_lines");
+      n.geoX = r.getFloat("x");
+      n.geoY = r.getFloat("y");
+      n.pass2021 = num(r.getString("pass2021"));
+      n.pass2024 = num(r.getString("pass2024"));
+      n.land2021 = num(r.getString("land2021"));
+      n.land2025 = num(r.getString("land2025"));
+      n.pop2020 = num(r.getString("pop2020"));
+      n.emp2021 = num(r.getString("emp2021"));
+      n.daynight = num(r.getString("daynight"));
+      nodes.add(n);
+      if (!Float.isNaN(n.pass2021)) maxPass = max(maxPass, n.pass2021);
+      if (!Float.isNaN(n.pass2024)) maxPass = max(maxPass, n.pass2024);
+    }
+
+    // エッジ
+    for (TableRow r : loadTable("edges.csv", "header").rows()) {
+      Edge e = new Edge();
+      e.u = r.getInt("u");
+      e.v = r.getInt("v");
+      e.line = lineById.get(r.getString("line_id"));
+      e.dist = r.getFloat("dist_m");
+      e.time = r.getFloat("time_min");
+      e.vol = r.getFloat("vol2021");
+      e.cong = r.getFloat("cong2021");
+      edges.add(e);
+      maxVol = max(maxVol, e.vol);
+      maxCong = max(maxCong, e.cong);
+    }
+    setEdgeOffsets();
+
+    // ノードペア（所要時間・OD・重力モデル残差）
+    int n = nodes.size();
+    time = new float[n][n];
+    for (TableRow r : loadTable("pairs.csv", "header").rows()) {
+      int u = r.getInt("u");
+      int v = r.getInt("v");
+      float t = num(r.getString("time_min"));
+      time[u][v] = t;
+      time[v][u] = t;
+      float od = num(r.getString("od2021"));
+      if (od > 0) odPairs.add(new Pair(u, v, od));
+      float g = num(r.getString("grav_resid"));
+      if (!Float.isNaN(g) && g > 0) gravPairs.add(new Pair(u, v, g));
+    }
+    sortPairs(odPairs);
+    sortPairs(gravPairs);
+    println("nodes " + nodes.size() + ", edges " + edges.size() + ", od " + odPairs.size() + ", grav " + gravPairs.size());
+  }
+
+  // 空欄を NaN として読む
+  float num(String s) {
+    if (s == null || s.length() == 0) return Float.NaN;
+    return Float.parseFloat(s);
+  }
+
+  void sortPairs(ArrayList<Pair> ps) {
+    java.util.Collections.sort(ps, new java.util.Comparator<Pair>() {
+      public int compare(Pair a, Pair b) {
+        return Float.compare(b.value, a.value);
+      }
+    });
+  }
+
+  // 同じ 2 駅の間に複数の路線があるとき、少しずつずらして描く
+  void setEdgeOffsets() {
+    HashMap<String, ArrayList<Edge>> groups = new HashMap<String, ArrayList<Edge>>();
+    for (Edge e : edges) {
+      String k = min(e.u, e.v) + "-" + max(e.u, e.v);
+      if (!groups.containsKey(k)) groups.put(k, new ArrayList<Edge>());
+      groups.get(k).add(e);
+    }
+    for (ArrayList<Edge> g : groups.values()) {
+      for (int i = 0; i < g.size(); i++) {
+        g.get(i).offset = (i - (g.size() - 1) / 2.0) * 3.5;
+      }
+    }
+  }
+}

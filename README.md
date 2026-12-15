@@ -1,0 +1,36 @@
+# TokyoRailwayBond
+
+東京 23 区の鉄道網（JR 在来線・東京メトロ・都営地下鉄 4 線）を、地図と「駅間の指標」による力学配置の間で変形させる可視化。
+方針は `docs/plan.md`。
+
+## 動かす
+
+Processing 4 で `TokyoRailwayBond/` を開いて実行する。必要なデータは `TokyoRailwayBond/data/` に入っている。
+
+| 操作 | 内容 |
+|---|---|
+| 1-5 / パネルのボタン | 駅間の指標（所要時間・駅間OD人員・重力モデル残差・推定区間輸送量・推定混雑度） |
+| q w e r / パネルのボタン | ノードの色（なし・地価・夜間人口・昼夜間人口比） |
+| スライダー | 地理アンカー α（1 = 地図）、指標の力、上位ペア数 |
+| g / l / space / s | 地図に戻す / ペアの線 / 一時停止 / 画面保存 |
+| マウスを駅に重ねる | 駅の値を表示 |
+
+## データを作り直す
+
+```sh
+~/University/.venv/bin/python scripts/fetch_data.py     # 生データを data/raw/ に取得（約 500 MB）
+~/University/.venv/bin/python scripts/build_dataset.py  # TokyoRailwayBond/data/ の CSV を作る
+```
+
+- 手で入れる値は `data/manual/line_params.csv`（路線の色・平均速度の元になる所要時間・2021 年度の公表混雑率）。
+- 加工の記録（まとめた駅、直した区間、回帰係数など）は `TokyoRailwayBond/data/build_report.txt`。
+
+## フォルダ
+
+| パス | 中身 |
+|---|---|
+| `TokyoRailwayBond/` | Processing スケッチと、読み込む CSV |
+| `scripts/` | データの取得・加工（Python） |
+| `data/raw/` | 生データ（スクリプトで取得。共有不要） |
+| `data/manual/` | 手で入れた値 |
+| `docs/` | 方針（plan.md）と調査記録 |
